@@ -19,7 +19,7 @@ import {
 import { applyPhoto, removePhoto, resolvePhotos, type PhotoResult } from '@/features/editor/photoTexture';
 import { useRoom } from '@/features/editor/roomStore';
 import { track } from '@/lib/analytics';
-import { env } from '@/lib/env';
+import { env, features } from '@/lib/env';
 import '@/styles/editor.css';
 
 // three는 에디터 진입 시점에만 받는다
@@ -50,6 +50,7 @@ export function EditorPage() {
       .getState()
       .load()
       .then(() => resolvePhotos(useRoom.getState().textures));
+    if (features.web) return;
     useQuota
       .getState()
       .refresh()
@@ -92,7 +93,7 @@ export function EditorPage() {
         ) : (
           <>
             <div className="panel__row">
-              {(['items', 'room', 'ai'] as const).map((t) => (
+              {(features.web ? (['items', 'room'] as const) : (['items', 'room', 'ai'] as const)).map((t) => (
                 <Button
                   key={t}
                   size="small"
@@ -192,7 +193,7 @@ function ItemPanel({ id, onPickFabric }: { id: string; onPickFabric: () => void 
         <div className="panel__label">색</div>
         <Swatches value={item.color} onPick={(color) => patchItem(item.id, { color })} />
       </div>
-      {c.fabric && (
+      {c.fabric && !features.web && (
         <div className="panel__section">
           <div className="panel__label">패브릭 사진</div>
           {hasFabricPhoto ? (
@@ -217,19 +218,21 @@ function ItemPanel({ id, onPickFabric }: { id: string; onPickFabric: () => void 
 function RoomPanel({ onPhoto }: { onPhoto: (slot: TextureSlot) => void }) {
   const { name, mood, wallColor, floorColor, textures, setRoom } = useRoom();
 
-  const photoRow = (slot: TextureSlot) => (
-    <div className="chips">
-      <Button size="small" variant="weak" onClick={() => onPhoto(slot)}>
-        {textures[slot] ? `${SLOT_LABELS[slot]} 사진 바꾸기` : `${SLOT_LABELS[slot]} 사진 고르기`}
-      </Button>
-      {textures[slot] && (
-        <Button size="small" variant="weak" color="danger" onClick={() => void removePhoto(slot)}>
-          사진 빼기
+  // 웹 배포본: 앨범·사진 검사 서버 없음
+  const photoRow = (slot: TextureSlot) =>
+    features.web ? null : (
+      <div className="chips">
+        <Button size="small" variant="weak" onClick={() => onPhoto(slot)}>
+          {textures[slot] ? `${SLOT_LABELS[slot]} 사진 바꾸기` : `${SLOT_LABELS[slot]} 사진 고르기`}
         </Button>
-      )}
-      {textures[slot]?.status === 'local' && <span className="panel__note">내 폰에서만 보여</span>}
-    </div>
-  );
+        {textures[slot] && (
+          <Button size="small" variant="weak" color="danger" onClick={() => void removePhoto(slot)}>
+            사진 빼기
+          </Button>
+        )}
+        {textures[slot]?.status === 'local' && <span className="panel__note">내 폰에서만 보여</span>}
+      </div>
+    );
 
   return (
     <>
@@ -269,10 +272,12 @@ function RoomPanel({ onPhoto }: { onPhoto: (slot: TextureSlot) => void }) {
         <Swatches value={floorColor} onPick={(c) => setRoom({ floorColor: c })} />
         {photoRow('floor')}
       </div>
-      <div className="panel__section">
-        <div className="panel__label">패브릭 (침대·소파·매트)</div>
-        {photoRow('fabric')}
-      </div>
+      {!features.web && (
+        <div className="panel__section">
+          <div className="panel__label">패브릭 (침대·소파·매트)</div>
+          {photoRow('fabric')}
+        </div>
+      )}
     </>
   );
 }

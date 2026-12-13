@@ -19,6 +19,7 @@ cp .env.example .env   # API 주소 입력
 npm run dev            # 브라우저: SDK가 devtools mock으로 치환됨 (우하단 AIT 패널)
 npm run build          # tsc → vite build → ait build (darackbang.ait 생성)
 npm run deploy         # 콘솔 업로드 (ait token add 먼저)
+npm run build:web      # 토스 밖 일반 웹 배포본 (dist-web, SDK mock·서버 기능 숨김)
 ```
 
 - 샌드박스 앱: `intoss://darackbang`

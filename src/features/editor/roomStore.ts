@@ -1,6 +1,7 @@
 import { Storage } from '@apps-in-toss/web-framework';
 import { create } from 'zustand';
 import { api } from '@/api/client';
+import { features } from '@/lib/env';
 import {
   CATALOG,
   footprint,
@@ -277,6 +278,8 @@ export const useRoom = create<RoomState>((set, get) => {
       } catch (e) {
         console.warn('[room] 기기 저장분 불러오기 실패', e);
       }
+      // 웹 배포본은 서버 없음: 기기 저장분만
+      if (features.web) return;
       try {
         const remote = await api<{ data: unknown } | null>('/rooms/me');
         const data = remote && migrate(remote.data);
@@ -291,6 +294,7 @@ export const useRoom = create<RoomState>((set, get) => {
       const data = { ...pickData(get()), savedAt: Date.now() };
       await Storage.setItem(STORAGE_KEY, JSON.stringify(data));
       set({ savedAt: data.savedAt, dirty: false });
+      if (features.web) return;
       await api('/rooms/me', { method: 'PUT', json: { name: data.name, data } }).catch(() => {
         /* 서버 저장 실패는 다음 저장 때 다시 올라감 */
       });

@@ -24,6 +24,7 @@ export function App() {
   const tossLinked = useAuth((s) => s.user?.tossLinked ?? false);
 
   useEffect(() => {
+    if (features.web) return;
     void useAuth.getState().bootstrap();
   }, []);
 

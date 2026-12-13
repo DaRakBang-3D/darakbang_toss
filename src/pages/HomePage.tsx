@@ -19,7 +19,7 @@ export function HomePage() {
         <Button display="full" size="large" loading={status === 'loading'} onClick={() => go('editor')}>
           내 방 꾸미러 가기
         </Button>
-        {status === 'error' && (
+        {status === 'error' && !features.web && (
           <>
             <Spacing size={8} />
             <Button display="full" size="medium" variant="weak" onClick={bootstrap}>
