@@ -46,6 +46,13 @@ src/
   api/        백엔드 fetch 래퍼 (Bearer 토큰, 401 시 재발급)
 ```
 
+## CI/CD (GitHub Actions)
+
+| 워크플로         | 시점            | 내용                                                                                                |
+| ---------------- | --------------- | --------------------------------------------------------------------------------------------------- |
+| `ci.yml`         | PR, main push   | tsc · eslint · 토스/웹 빌드 · 번들 크기(gzip 한도, `scripts/checkBundleSize.mjs`) · Deno check/test |
+| `deploy-web.yml` | main push, 수동 | `build:web` → GitHub Pages. 최초 1회 Settings > Pages > Source = GitHub Actions                     |
+
 ## 출시 단계 (사업자 등록 전/후)
 
 |           | 1차: 사업자 없이 (현재)                       | 2차: 사업자 등록 후                         |
