@@ -1,23 +1,12 @@
 import * as THREE from 'three';
 import { CATALOG, CELL, type ItemType, type MaterialId, type Variant } from '@/features/editor/catalog';
+import { canvasTex } from './proceduralTex';
 
 // ---- 재질 (값만 바꾸는 프리셋 5종: 셰이더 종류가 늘지 않아 컴파일·드로우콜 부담이 적음) ----
 
 /** 아주 작은 절차 생성 무늬. 앱 전체에서 1장씩만 만들어 공유 */
 let woodTex: THREE.CanvasTexture | null = null;
 let weaveTex: THREE.CanvasTexture | null = null;
-
-function canvasTex(size: number, draw: (c: CanvasRenderingContext2D) => void) {
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = size;
-  const ctx = cv.getContext('2d');
-  if (ctx) draw(ctx);
-  const t = new THREE.CanvasTexture(cv);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.userData.shared = true;
-  return t;
-}
 
 function woodGrain() {
   woodTex ??= canvasTex(128, (c) => {

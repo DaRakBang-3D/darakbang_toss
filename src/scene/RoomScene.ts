@@ -14,6 +14,7 @@ import {
 import type { PlacedItem } from '@/features/editor/roomStore';
 import { buildItem, makePhotoMaterial } from './itemMeshes';
 import type { PerfPreset } from './perfPreset';
+import { floorPlanks, shaftFade, sunPatch, wallPlaster } from './proceduralTex';
 
 export interface SceneState {
   items: PlacedItem[];
@@ -53,6 +54,9 @@ const MOOD_LIGHT: Record<
     glow: number;
     /** 창밖 하늘색 */
     window: string;
+    /** 창문 빛줄기·바닥 햇빛 색과 세기 (0이면 안 보임) */
+    sun: string;
+    sunI: number;
   }
 > = {
   morning: {
@@ -66,6 +70,8 @@ const MOOD_LIGHT: Record<
     spotPos: [0.4, 6.5, 0.6],
     glow: 0,
     window: '#cfe6f5',
+    sun: '#fff1d6',
+    sunI: 0.5,
   },
   sunset: {
     bg: '#efd9c9',
@@ -78,6 +84,8 @@ const MOOD_LIGHT: Record<
     spotPos: [3.2, 5, 2.4],
     glow: 0.25,
     window: '#ffbf94',
+    sun: '#ffa060',
+    sunI: 0.55,
   },
   night: {
     bg: '#262a38',
@@ -90,6 +98,8 @@ const MOOD_LIGHT: Record<
     spotPos: [0.4, 6.5, 0.6],
     glow: 1.1,
     window: '#2f3a62',
+    sun: '#8ea2ff',
+    sunI: 0.2,
   },
 };
 /** 사진 반복 횟수: 정사각 사진이 벽(4m×2.6m)·바닥(4m×4m)에서 늘어나 보이지 않게 */
@@ -133,6 +143,11 @@ export class RoomScene {
   private floorMat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
   private wallMat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
   private windowMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+  /** 사진이 없을 때 벽·바닥에 까는 기본 무늬 */
+  private floorTex = floorPlanks();
+  private wallTex = wallPlaster();
+  /** 창문 빛 (고사양에서만 생성) */
+  private sunMats: THREE.MeshBasicMaterial[] = [];
   private itemsRoot = new THREE.Group();
   private itemObjs = new Map<string, { group: THREE.Group; key: string }>();
   private envMap: THREE.Texture;
@@ -206,8 +221,8 @@ export class RoomScene {
 
   sync(state: SceneState) {
     this.state = state;
-    this.applySurface(this.wallMat, state.wallColor, state.textureSrc.wall, WALL_REPEAT);
-    this.applySurface(this.floorMat, state.floorColor, state.textureSrc.floor, FLOOR_REPEAT);
+    this.applySurface(this.wallMat, state.wallColor, state.textureSrc.wall, WALL_REPEAT, this.wallTex);
+    this.applySurface(this.floorMat, state.floorColor, state.textureSrc.floor, FLOOR_REPEAT, this.floorTex);
     this.applyMood(state.mood);
     const photo = this.fabricMaterial(state.textureSrc.fabric);
     const glow = MOOD_LIGHT[state.mood].glow;
@@ -276,6 +291,7 @@ export class RoomScene {
       }
     });
     this.textures.forEach((t) => t.dispose());
+    [this.floorTex, this.wallTex, ...this.sunMats.map((m) => m.map)].forEach((t) => t?.dispose());
     this.envMap.dispose();
     this.photoMat?.mat.dispose();
     this.renderer.dispose();
@@ -344,6 +360,67 @@ export class RoomScene {
     sky.shadow.radius = 6;
     sky.shadow.bias = -0.0005;
     this.scene.add(sky, sky.target);
+
+    // 바닥 무늬는 비스듬히 보여서 이방성 필터가 없으면 멀리서 뭉개짐
+    this.floorTex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    if (preset.volumetricLight) this.buildSunlight();
+  }
+
+  /**
+   * 창문 햇빛: 창에서 바닥까지 이어지는 빛줄기 + 바닥에 떨어진 창 모양 빛.
+   * 실제 광원·그림자 없이 반투명 판(가산 혼합)만 써서 렌더 비용이 거의 없음
+   */
+  private buildSunlight() {
+    const k = 1.1; // 빛 기울기: 1m 내려올 때 방 안쪽(+x)으로 들어오는 거리
+    const yT = WIN.y + WIN.h / 2;
+    const yB = WIN.y - WIN.h / 2;
+    const hw = WIN.w / 2;
+    const floorY = 0.004;
+    // gain: 빛줄기는 공간 전체에 겹쳐 보여서 바닥 햇빛보다 훨씬 옅게
+    const mat = (map: THREE.Texture, gain: number) =>
+      new THREE.MeshBasicMaterial({
+        map,
+        userData: { gain },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+
+    // 빛줄기: 창 네 변 → 바닥 네 변을 잇는 면 4장 (v=0 창, v=1 바닥)
+    const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    const win = { t: (s: number) => v(-H + 0.01, yT, s * hw), b: (s: number) => v(-H + 0.01, yB, s * hw) };
+    const flr = {
+      t: (s: number) => v(-H + yT * k, floorY, s * hw),
+      b: (s: number) => v(-H + yB * k, floorY, s * hw),
+    };
+    const quads: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3][] = [
+      [win.t(-1), win.t(1), flr.t(1), flr.t(-1)],
+      [win.b(-1), win.b(1), flr.b(1), flr.b(-1)],
+      [win.t(1), win.b(1), flr.b(1), flr.t(1)],
+      [win.t(-1), win.b(-1), flr.b(-1), flr.t(-1)],
+    ];
+    const pos: number[] = [];
+    const uv: number[] = [];
+    for (const [a, b, c, d] of quads) {
+      for (const p of [a, b, c, a, c, d]) pos.push(p.x, p.y, p.z);
+      uv.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
+    }
+    const shaftGeo = new THREE.BufferGeometry();
+    shaftGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    shaftGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    const shaft = new THREE.Mesh(shaftGeo, mat(shaftFade(), 0.45));
+
+    const len = (yT - yB) * k;
+    const patchGeo = new THREE.PlaneGeometry(len, WIN.w).rotateX(-Math.PI / 2);
+    const patch = new THREE.Mesh(patchGeo, mat(sunPatch(), 1));
+    patch.position.set(-H + yB * k + len / 2, floorY, 0);
+
+    for (const m of [shaft, patch]) {
+      m.raycast = () => {}; // 빛 판이 소품 탭을 가로채지 않게
+      this.sunMats.push(m.material);
+      this.scene.add(m);
+    }
   }
 
   private applyMood(mood: Mood) {
@@ -353,6 +430,10 @@ export class RoomScene {
     this.hemi.groundColor.set(m.ground);
     this.hemi.intensity = m.hemi;
     this.windowMat.color.set(m.window);
+    for (const mat of this.sunMats) {
+      mat.color.set(m.sun);
+      mat.opacity = m.sunI * (mat.userData.gain as number);
+    }
     this.scene.environmentIntensity = m.env;
     this.sky.color.set(m.spot);
     this.sky.intensity = m.spotI;
@@ -371,20 +452,22 @@ export class RoomScene {
     return t;
   }
 
-  /** 벽·바닥: 사진이 있으면 사진(색은 흰색이어야 사진 색 그대로), 없으면 단색 */
+  /** 벽·바닥: 사진이 있으면 사진(색은 흰색이어야 사진 색 그대로), 없으면 기본 무늬 × 고른 색 */
   private applySurface(
     mat: THREE.MeshStandardMaterial,
     color: string,
     src: string | undefined,
     repeat: [number, number],
+    fallback: THREE.Texture,
   ) {
-    const map = src ? this.texture(src) : null;
-    if (map) map.repeat.set(...repeat);
+    const photo = src ? this.texture(src) : null;
+    if (photo) photo.repeat.set(...repeat);
+    const map = photo ?? fallback;
     if (mat.map !== map) {
       mat.map = map;
       mat.needsUpdate = true;
     }
-    mat.color.set(map ? '#ffffff' : color);
+    mat.color.set(photo ? '#ffffff' : color);
   }
 
   /** 패브릭 사진 재질: 사진이 바뀔 때만 새로 만들고 이전 것은 정리 */
