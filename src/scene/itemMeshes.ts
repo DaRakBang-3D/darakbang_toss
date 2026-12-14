@@ -74,6 +74,24 @@ const shared = {
   white: new THREE.MeshStandardMaterial({ color: '#f6f1ea', roughness: 0.9 }),
   dark: new THREE.MeshStandardMaterial({ color: '#4a4f5a', roughness: 0.6, metalness: 0.3 }),
 };
+/**
+ * 접지 그림자: 소품 밑에 깔리는 부드러운 그림자 판. 실시간 그림자만으로는 가구가 떠 보여서 추가.
+ * 캔버스 blur 필터는 구형 iOS 미지원이라 shadowBlur로 흐림
+ */
+const contactShadow = new THREE.MeshBasicMaterial({
+  color: '#000',
+  map: canvasTex(64, (c) => {
+    c.shadowColor = '#000';
+    c.shadowBlur = 9;
+    c.shadowOffsetX = 64; // 사각형은 캔버스 밖에 그리고 그림자만 안쪽에 남김
+    c.fillRect(16 - 64, 16, 32, 32);
+  }),
+  transparent: true,
+  opacity: 0.8,
+  depthWrite: false,
+  toneMapped: false,
+});
+contactShadow.userData.shared = true;
 // 여러 소품이 함께 쓰는 재질 → 소품 삭제 시 dispose 하지 않음
 Object.values(shared).forEach((m) => (m.userData.shared = true));
 
@@ -114,6 +132,20 @@ function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 
   return m;
 }
 
+/** 원기둥 부품 (다리·기둥·받침). 위·아래 반지름이 다르면 끝이 가늘어지는 다리 */
+function cyl(
+  rTop: number,
+  rBottom: number,
+  h: number,
+  mat: THREE.Material,
+  x: number,
+  y: number,
+  z: number,
+  seg = 8,
+) {
+  return mesh(new THREE.CylinderGeometry(rTop, rBottom, h, seg), mat, x, y, z);
+}
+
 const CORNERS = [
   [-1, -1],
   [1, -1],
@@ -141,57 +173,71 @@ export function buildItem({ type, variant, material, color, photo }: ItemLook): 
 
   switch (type) {
     case 'bed': {
-      g.add(mesh(rbox(w, 0.35, d), shared.wood));
-      g.add(mesh(rbox(w - 0.08, 0.18, d - 0.1), shared.white, 0, 0.35, 0.02));
-      g.add(mesh(rbox(w - 0.1, 0.06, d * 0.62), cloth, 0, 0.52, d * 0.17));
-      g.add(mesh(rbox(w * 0.38, 0.12, 0.3), shared.white, -w * 0.22, 0.53, -d / 2 + 0.25));
-      g.add(mesh(rbox(w * 0.38, 0.12, 0.3), shared.white, w * 0.22, 0.53, -d / 2 + 0.25));
-      if (variant === 0) g.add(mesh(rbox(w, 0.9, 0.08), main, 0, 0, -d / 2 + 0.04));
-      else {
+      for (const [x, z] of CORNERS)
+        g.add(cyl(0.03, 0.025, 0.1, shared.dark, x * (w / 2 - 0.1), 0.05, z * (d / 2 - 0.1)));
+      g.add(mesh(rbox(w, 0.2, d, 0.04), shared.wood, 0, 0.1, 0));
+      g.add(mesh(rbox(w - 0.08, 0.2, d - 0.12, 0.07), shared.white, 0, 0.28, 0.03));
+      // 이불은 매트리스보다 살짝 넓게 → 옆으로 흘러내린 느낌, 위쪽은 흰 시트를 접어 올린 띠
+      g.add(mesh(rbox(w - 0.02, 0.07, d * 0.64, 0.035), cloth, 0, 0.44, d * 0.17));
+      g.add(mesh(rbox(w - 0.03, 0.08, 0.12, 0.035), shared.white, 0, 0.45, -d * 0.15 + 0.05));
+      for (const sx of [-1, 1])
+        g.add(mesh(rbox(w * 0.38, 0.12, 0.3, 0.05), shared.white, sx * w * 0.22, 0.47, -d / 2 + 0.27));
+      if (variant === 0) {
+        g.add(mesh(rbox(w, 0.95, 0.08, 0.03), main, 0, 0, -d / 2 + 0.04));
+        g.add(mesh(rbox(w - 0.16, 0.4, 0.04, 0.015), cloth, 0, 0.5, -d / 2 + 0.09));
+      } else {
         // 반원판: 원기둥 절반(θ=π/2~3π/2)을 눕혀 위쪽 반원이 되게
-        const geo = new THREE.CylinderGeometry(w / 2, w / 2, 0.08, 32, 1, false, Math.PI / 2, Math.PI);
+        const geo = new THREE.CylinderGeometry(w / 2, w / 2, 0.08, 24, 1, false, Math.PI / 2, Math.PI);
         geo.rotateX(Math.PI / 2);
         g.add(mesh(geo, main, 0, 0.45, -d / 2 + 0.04), mesh(rbox(w, 0.45, 0.08), main, 0, 0, -d / 2 + 0.04));
       }
       break;
     }
     case 'lamp':
-      g.add(mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.04, 20), shared.dark, 0, 0.02, 0));
+      g.add(cyl(0.13, 0.15, 0.04, shared.dark, 0, 0.02, 0, 20));
+      g.add(cyl(0.035, 0.05, 0.04, shared.dark, 0, 0.06, 0, 12));
       if (variant === 0) {
-        g.add(mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.3, 8), shared.dark, 0, 0.67, 0));
-        const shade = mesh(new THREE.CylinderGeometry(0.12, 0.2, 0.25, 20, 1, true), main, 0, 1.38, 0);
+        g.add(cyl(0.015, 0.015, 1.28, shared.dark, 0, 0.7, 0));
+        g.add(mesh(new THREE.SphereGeometry(0.05, 12, 8), shared.white, 0, 1.32, 0));
+        // 열린 갓 안쪽이 아래에서 보이므로 양면 (main은 갓에만 쓰여 다른 부품에 영향 없음)
+        main.side = THREE.DoubleSide;
+        const shade = mesh(new THREE.CylinderGeometry(0.12, 0.2, 0.26, 20, 1, true), main, 0, 1.38, 0);
         shade.userData.glow = true;
         g.add(shade);
       } else {
-        g.add(mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.5, 8), shared.dark, 0, 0.27, 0));
-        const globe = mesh(new THREE.SphereGeometry(0.2, 24, 16), main, 0, 0.7, 0);
+        g.add(cyl(0.015, 0.015, 0.4, shared.dark, 0, 0.28, 0));
+        g.add(cyl(0.05, 0.06, 0.05, shared.dark, 0, 0.495, 0, 12));
+        const globe = mesh(new THREE.SphereGeometry(0.2, 20, 14), main, 0, 0.7, 0);
         globe.userData.glow = true;
         g.add(globe);
       }
       break;
     case 'desk':
-      g.add(mesh(rbox(w, 0.05, d, 0.02), main, 0, 0.7, 0));
+      g.add(mesh(rbox(w, 0.045, d, 0.018), main, 0, 0.7, 0));
       if (variant === 0) {
         for (const [x, z] of CORNERS)
-          g.add(
-            mesh(
-              new THREE.CylinderGeometry(0.025, 0.025, 0.7, 8),
-              shared.dark,
-              (x * w) / 2.3,
-              0.35,
-              (z * d) / 2.6,
-            ),
-          );
+          g.add(cyl(0.022, 0.016, 0.7, shared.dark, x * (w / 2 - 0.06), 0.35, z * (d / 2 - 0.05)));
+        g.add(mesh(rbox(w - 0.12, 0.07, 0.02, 0.008), main, 0, 0.62, -d / 2 + 0.05));
       } else {
-        g.add(mesh(rbox(w * 0.35, 0.7, d - 0.04, 0.03), main, w * 0.3, 0, 0));
-        g.add(mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.7, 8), shared.dark, -w / 2.3, 0.35, -d / 2.6));
-        g.add(mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.7, 8), shared.dark, -w / 2.3, 0.35, d / 2.6));
+        const cw = w * 0.36;
+        const cx = w / 2 - cw / 2 - 0.01;
+        g.add(mesh(rbox(cw, 0.68, d - 0.04, 0.02), main, cx, 0.02, 0));
+        for (const y of [0.05, 0.37]) {
+          g.add(mesh(rbox(cw - 0.04, 0.29, 0.02, 0.008), main, cx, y, (d - 0.04) / 2 + 0.005));
+          g.add(mesh(rbox(0.08, 0.02, 0.02, 0.006), shared.dark, cx, y + 0.22, (d - 0.04) / 2 + 0.025));
+        }
+        for (const z of [-1, 1])
+          g.add(cyl(0.022, 0.016, 0.7, shared.dark, -(w / 2 - 0.06), 0.35, z * (d / 2 - 0.05)));
       }
       break;
     case 'wardrobe':
-      g.add(mesh(rbox(w, 1.9, d, 0.04), main));
-      g.add(mesh(rbox(0.02, 1.7, 0.02, 0.005), shared.dark, 0, 0.1, d / 2));
-      if (variant === 1) {
+      g.add(mesh(rbox(w - 0.06, 0.06, d - 0.06, 0.02), shared.dark));
+      g.add(mesh(rbox(w, 1.84, d, 0.04), main, 0, 0.06, 0));
+      g.add(mesh(rbox(0.012, 1.7, 0.012, 0.004), shared.dark, 0, 0.13, d / 2));
+      for (const sx of [-1, 1])
+        g.add(mesh(rbox(0.02, 0.22, 0.025, 0.008), shared.dark, sx * 0.05, 0.9, d / 2 + 0.01));
+      if (variant === 0) g.add(mesh(rbox(w + 0.04, 0.04, d + 0.03, 0.015), main, 0, 1.88, 0));
+      else {
         // 반원기둥을 앞뒤 방향으로 눕혀 지붕처럼 얹고 높이만 납작하게
         const geo = new THREE.CylinderGeometry(w / 2, w / 2, d, 24, 1, false, -Math.PI / 2, Math.PI);
         geo.rotateX(-Math.PI / 2);
@@ -201,43 +247,50 @@ export function buildItem({ type, variant, material, color, photo }: ItemLook): 
       break;
     case 'chair':
       if (variant === 0) {
-        g.add(mesh(rbox(w * 0.85, 0.08, d * 0.85, 0.03), main, 0, 0.4, 0));
-        g.add(mesh(rbox(w * 0.85, 0.45, 0.06, 0.03), main, 0, 0.45, -d * 0.4));
         for (const [x, z] of CORNERS)
-          g.add(
-            mesh(
-              new THREE.CylinderGeometry(0.025, 0.025, 0.4, 8),
-              shared.wood,
-              x * w * 0.35,
-              0.2,
-              z * d * 0.35,
-            ),
-          );
+          g.add(cyl(0.022, 0.018, 0.42, shared.wood, x * w * 0.38, 0.21, z * d * 0.38));
+        g.add(mesh(rbox(w * 0.92, 0.06, d * 0.92, 0.025), main, 0, 0.42, 0));
+        // 등받이는 판 하나 대신 기둥 2개 + 가로대 → 뒤가 비쳐 보여 가벼운 인상
+        for (const sx of [-1, 1]) g.add(cyl(0.018, 0.018, 0.42, shared.wood, sx * w * 0.36, 0.69, -d * 0.39));
+        g.add(mesh(rbox(w * 0.86, 0.16, 0.04, 0.018), main, 0, 0.72, -d * 0.4));
       } else {
-        g.add(mesh(new THREE.CylinderGeometry(w * 0.4, w * 0.4, 0.08, 24), main, 0, 0.44, 0));
-        g.add(mesh(new THREE.CylinderGeometry(0.04, 0.06, 0.42, 12), shared.dark, 0, 0.21, 0));
+        const tilt = 0.15;
+        for (let i = 0; i < 3; i++) {
+          // 아래로 갈수록 바깥으로 벌어진 다리: 기울인 뒤 각도만큼 돌려 배치
+          const a = (i * Math.PI * 2) / 3 + Math.PI / 2;
+          const geo = new THREE.CylinderGeometry(0.018, 0.022, 0.46, 8);
+          geo.rotateZ(tilt);
+          geo.rotateY(-a);
+          g.add(mesh(geo, shared.dark, Math.cos(a) * 0.12, 0.23, Math.sin(a) * 0.12));
+        }
+        const ring = new THREE.TorusGeometry(0.13, 0.01, 6, 24);
+        ring.rotateX(Math.PI / 2);
+        g.add(mesh(ring, shared.dark, 0, 0.16, 0));
+        g.add(cyl(w * 0.42, w * 0.4, 0.07, main, 0, 0.47, 0, 24));
       }
       break;
-    case 'sofa':
-      g.add(mesh(rbox(w, 0.4, d), cloth));
-      g.add(mesh(rbox(w, 0.45, 0.22), cloth, 0, 0.35, -d / 2 + 0.11));
-      if (variant === 0) {
-        g.add(mesh(rbox(0.2, 0.25, d), cloth, -w / 2 + 0.1, 0.35, 0));
-        g.add(mesh(rbox(0.2, 0.25, d), cloth, w / 2 - 0.1, 0.35, 0));
-      } else {
-        for (const sx of [-1, 1]) {
-          const arm = mesh(
-            new THREE.CylinderGeometry(0.15, 0.15, d, 20),
-            cloth,
-            sx * (w / 2 - 0.15),
-            0.45,
-            0,
-          );
+    case 'sofa': {
+      const armW = variant === 0 ? 0.2 : 0.28;
+      const cw = (w - armW * 2) / 2;
+      for (const [x, z] of CORNERS)
+        g.add(cyl(0.025, 0.02, 0.08, shared.dark, x * (w / 2 - 0.1), 0.04, z * (d / 2 - 0.1)));
+      g.add(mesh(rbox(w, 0.22, d, 0.05), cloth, 0, 0.08, 0));
+      g.add(mesh(rbox(w, 0.5, 0.22, 0.06), cloth, 0, 0.3, -d / 2 + 0.11));
+      // 방석 2개로 나눠 가운데 골이 생기게
+      for (const sx of [-1, 1])
+        g.add(mesh(rbox(cw - 0.02, 0.12, d - 0.26, 0.05), cloth, (sx * cw) / 2, 0.29, 0.1));
+      for (const sx of [-1, 1]) {
+        const ax = sx * (w / 2 - armW / 2);
+        if (variant === 0) g.add(mesh(rbox(armW, 0.5, d, 0.05), cloth, ax, 0.08, 0));
+        else {
+          g.add(mesh(rbox(armW, 0.38, d, 0.05), cloth, ax, 0.08, 0));
+          const arm = mesh(new THREE.CylinderGeometry(armW / 2, armW / 2, d, 16), cloth, ax, 0.46, 0);
           arm.rotation.x = Math.PI / 2;
           g.add(arm);
         }
       }
       break;
+    }
     case 'rug': {
       const rug =
         variant === 0
@@ -253,26 +306,36 @@ export function buildItem({ type, variant, material, color, photo }: ItemLook): 
       g.add(rug);
       break;
     }
-    case 'drawer':
+    case 'drawer': {
+      // 서랍 앞판을 본체보다 살짝 튀어나오게 → 같은 재질이어도 틈 그림자로 칸이 보임
+      const front = (y: number, h: number) => {
+        g.add(mesh(rbox(w - 0.08, h, 0.02, 0.008), main, 0, y, d / 2 + 0.005));
+        g.add(mesh(rbox(w * 0.2, 0.025, 0.025, 0.008), shared.dark, 0, y + h / 2, d / 2 + 0.025));
+      };
       if (variant === 0) {
-        g.add(mesh(rbox(w, 0.9, d, 0.03), main));
-        for (const y of [0.2, 0.48, 0.76])
-          g.add(mesh(rbox(w * 0.2, 0.03, 0.03, 0.01), shared.dark, 0, y, d / 2));
+        g.add(mesh(rbox(w - 0.06, 0.05, d - 0.06, 0.015), shared.dark));
+        g.add(mesh(rbox(w, 0.86, d, 0.03), main, 0, 0.04, 0));
+        for (const y of [0.08, 0.34, 0.6]) front(y, 0.24);
       } else {
         g.add(mesh(rbox(w, 0.5, d, 0.03), main, 0, 0.25, 0));
-        for (const y of [0.4, 0.6]) g.add(mesh(rbox(w * 0.2, 0.03, 0.03, 0.01), shared.dark, 0, y, d / 2));
+        for (const y of [0.29, 0.52]) front(y, 0.21);
         for (const [x, z] of CORNERS)
-          g.add(
-            mesh(
-              new THREE.CylinderGeometry(0.02, 0.02, 0.25, 8),
-              shared.dark,
-              x * w * 0.42,
-              0.125,
-              z * d * 0.35,
-            ),
-          );
+          g.add(cyl(0.022, 0.014, 0.25, shared.dark, x * w * 0.42, 0.125, z * d * 0.35));
       }
       break;
+    }
+  }
+  if (type !== 'rug') {
+    // 그림자 텍스처는 가운데 절반이 진한 영역 → 판을 바닥 면적의 약 2배로 깔면 가장자리부터 번짐
+    const narrow = type === 'lamp' ? 0.3 : type === 'chair' && variant === 1 ? 0.4 : 0;
+    const geo = new THREE.PlaneGeometry((narrow || w) * 1.9, (narrow || d) * 1.9);
+    geo.rotateX(-Math.PI / 2);
+    const blob = new THREE.Mesh(geo, contactShadow);
+    blob.position.y = 0.003;
+    blob.renderOrder = -1;
+    // 판이 바닥 면적보다 넓어서, 옆을 탭해도 이 소품이 선택되지 않게 레이캐스트에서 제외
+    blob.raycast = () => {};
+    g.add(blob);
   }
   return g;
 }
