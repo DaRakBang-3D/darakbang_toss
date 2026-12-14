@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   CATALOG,
   CELL,
@@ -50,6 +51,8 @@ const MOOD_LIGHT: Record<
     spotI: number;
     spotPos: [number, number, number];
     glow: number;
+    /** 창밖 하늘색 */
+    window: string;
   }
 > = {
   morning: {
@@ -62,6 +65,7 @@ const MOOD_LIGHT: Record<
     spotI: 60,
     spotPos: [0.4, 6.5, 0.6],
     glow: 0,
+    window: '#cfe6f5',
   },
   sunset: {
     bg: '#efd9c9',
@@ -73,6 +77,7 @@ const MOOD_LIGHT: Record<
     spotI: 70,
     spotPos: [3.2, 5, 2.4],
     glow: 0.25,
+    window: '#ffbf94',
   },
   night: {
     bg: '#262a38',
@@ -84,21 +89,29 @@ const MOOD_LIGHT: Record<
     spotI: 22,
     spotPos: [0.4, 6.5, 0.6],
     glow: 1.1,
+    window: '#2f3a62',
   },
 };
 /** 사진 반복 횟수: 정사각 사진이 벽(4m×2.6m)·바닥(4m×4m)에서 늘어나 보이지 않게 */
 const WALL_REPEAT: [number, number] = [2, 1.3];
 const FLOOR_REPEAT: [number, number] = [3, 3];
 const H = ROOM / 2;
-/** 화면에 반드시 들어와야 하는 방의 점: 바닥 네 모서리 + 두 벽의 윗선 */
+/** 디오라마 단면: 벽 두께, 바닥판 두께 (m) */
+const WALL_T = 0.16;
+const SLAB_H = 0.28;
+/** 단면·마감 색 (브랜드 색은 씬 안 상수로만) */
+const ROOM_COLOR = { slab: '#d8c8b2', cap: '#fbf7f1', trim: '#fffaf3' };
+/** 창문 (왼쪽 벽, 가운데): 가로(z)·세로·중심 높이 */
+const WIN = { w: 1.1, h: 1.0, y: 1.45 };
+/** 화면에 반드시 들어와야 하는 점: 바닥판 아래 모서리 + 두 벽의 바깥 윗선 */
 const FIT_POINTS = [
-  new THREE.Vector3(-H, 0, -H),
-  new THREE.Vector3(H, 0, -H),
-  new THREE.Vector3(-H, 0, H),
-  new THREE.Vector3(H, 0, H),
-  new THREE.Vector3(-H, WALL_H, -H),
-  new THREE.Vector3(H, WALL_H, -H),
-  new THREE.Vector3(-H, WALL_H, H),
+  new THREE.Vector3(-H - WALL_T, -SLAB_H, -H - WALL_T),
+  new THREE.Vector3(H, -SLAB_H, -H - WALL_T),
+  new THREE.Vector3(-H - WALL_T, -SLAB_H, H),
+  new THREE.Vector3(H, -SLAB_H, H),
+  new THREE.Vector3(-H - WALL_T, WALL_H, -H - WALL_T),
+  new THREE.Vector3(H, WALL_H, -H - WALL_T),
+  new THREE.Vector3(-H - WALL_T, WALL_H, H),
 ];
 // 렌더마다 new 하지 않도록 재사용하는 벡터 (씬 규칙)
 const CAM_TARGET = new THREE.Vector3(0, WALL_H * 0.32, 0);
@@ -119,6 +132,7 @@ export class RoomScene {
   private floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private floorMat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
   private wallMat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
+  private windowMat = new THREE.MeshBasicMaterial({ toneMapped: false });
   private itemsRoot = new THREE.Group();
   private itemObjs = new Map<string, { group: THREE.Group; key: string }>();
   private envMap: THREE.Texture;
@@ -271,15 +285,52 @@ export class RoomScene {
   // ---------- 장면 구성 ----------
 
   private buildRoom(preset: PerfPreset) {
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(ROOM, 0.1, ROOM), this.floorMat);
-    floor.position.y = -0.05;
-    floor.receiveShadow = true;
-    const wallL = new THREE.Mesh(new THREE.BoxGeometry(0.1, WALL_H, ROOM + 0.1), this.wallMat);
-    wallL.position.set(-ROOM / 2 - 0.05, WALL_H / 2, -0.05);
-    const wallB = new THREE.Mesh(new THREE.BoxGeometry(ROOM, WALL_H, 0.1), this.wallMat);
-    wallB.position.set(0, WALL_H / 2, -ROOM / 2 - 0.05);
-    wallL.receiveShadow = wallB.receiveShadow = true;
-    this.scene.add(floor, wallL, wallB);
+    // 디오라마: 두꺼운 바닥판 위에 바닥 마감, 두께 있는 벽 + 윗면 단면 캡 → 잘라낸 방 모형처럼 보이게
+    const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z);
+      m.receiveShadow = true;
+      this.scene.add(m);
+      return m;
+    };
+    const slabMat = new THREE.MeshStandardMaterial({ color: ROOM_COLOR.slab, roughness: 0.9 });
+    const capMat = new THREE.MeshStandardMaterial({ color: ROOM_COLOR.cap, roughness: 0.8 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: ROOM_COLOR.trim, roughness: 0.6 });
+    const outer = ROOM + WALL_T;
+    const c = -WALL_T / 2; // 벽까지 포함한 바닥판의 중심 (벽은 -x, -z 쪽 바깥에 있음)
+    box(outer, SLAB_H - 0.04, outer, slabMat, c, -0.04 - (SLAB_H - 0.04) / 2, c);
+    box(ROOM, 0.04, ROOM, this.floorMat, 0, -0.02, 0);
+    const wallH = WALL_H + 0.04;
+    box(WALL_T, wallH, outer, this.wallMat, -H - WALL_T / 2, wallH / 2 - 0.04, c);
+    box(ROOM, wallH, WALL_T, this.wallMat, 0, wallH / 2 - 0.04, -H - WALL_T / 2);
+    box(WALL_T, 0.03, outer, capMat, -H - WALL_T / 2, WALL_H + 0.015, c);
+    box(ROOM, 0.03, WALL_T, capMat, 0, WALL_H + 0.015, -H - WALL_T / 2);
+
+    // 걸레받이·창틀은 같은 재질이라 한 메시로 합쳐 드로우콜 1번
+    const part = (w: number, h: number, d: number, x: number, y: number, z: number) =>
+      new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+    const F = 0.05; // 창틀 굵기
+    const wx = -H + 0.02;
+    const parts = [
+      part(ROOM, 0.08, 0.02, 0, 0.04, -H + 0.01),
+      part(0.02, 0.08, ROOM, -H + 0.01, 0.04, 0),
+      part(0.04, F, WIN.w + F * 2, wx, WIN.y + WIN.h / 2 + F / 2, 0),
+      part(0.04, F, WIN.w + F * 2, wx, WIN.y - WIN.h / 2 - F / 2, 0),
+      part(0.04, WIN.h, F, wx, WIN.y, WIN.w / 2 + F / 2),
+      part(0.04, WIN.h, F, wx, WIN.y, -WIN.w / 2 - F / 2),
+      part(0.03, WIN.h, 0.03, wx, WIN.y, 0),
+      part(0.03, 0.03, WIN.w, wx, WIN.y, 0),
+      part(0.12, 0.035, WIN.w + 0.2, -H + 0.06, WIN.y - WIN.h / 2 - F - 0.0175, 0),
+    ];
+    const trim = new THREE.Mesh(mergeGeometries(parts), trimMat);
+    parts.forEach((g) => g.dispose());
+    trim.castShadow = trim.receiveShadow = true;
+    this.scene.add(trim);
+
+    // 창밖 하늘: 조명 계산 없는 단색 판 (무드에 따라 색만 바뀜)
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(WIN.w, WIN.h).rotateY(Math.PI / 2), this.windowMat);
+    glass.position.set(-H + 0.003, WIN.y, 0);
+    this.scene.add(glass);
 
     // 브랜드 시그니처: 천창 빛 (색·세기·위치는 무드에 따라 applyMood가 바꿈)
     this.hemi = new THREE.HemisphereLight('#fff8ec', '#b9a38a', 0.9);
@@ -301,6 +352,7 @@ export class RoomScene {
     this.hemi.color.set(m.sky);
     this.hemi.groundColor.set(m.ground);
     this.hemi.intensity = m.hemi;
+    this.windowMat.color.set(m.window);
     this.scene.environmentIntensity = m.env;
     this.sky.color.set(m.spot);
     this.sky.intensity = m.spotI;
