@@ -14,6 +14,7 @@ import {
 import type { PlacedItem } from '@/features/editor/roomStore';
 import { buildItem, makePhotoMaterial } from './itemMeshes';
 import type { PerfPreset } from './perfPreset';
+import type { PostFx } from './postFx';
 import { floorPlanks, shaftFade, sunPatch, wallPlaster } from './proceduralTex';
 
 export interface SceneState {
@@ -52,6 +53,8 @@ const MOOD_LIGHT: Record<
     spotI: number;
     spotPos: [number, number, number];
     glow: number;
+    /** 후처리 블룸 세기 (고사양만, 0이면 후처리 안 함) */
+    bloom: number;
     /** 창밖 하늘색 */
     window: string;
     /** 창문 빛줄기·바닥 햇빛 색과 세기 (0이면 안 보임) */
@@ -69,6 +72,7 @@ const MOOD_LIGHT: Record<
     spotI: 60,
     spotPos: [0.4, 6.5, 0.6],
     glow: 0,
+    bloom: 0,
     window: '#cfe6f5',
     sun: '#fff1d6',
     sunI: 0.5,
@@ -83,6 +87,7 @@ const MOOD_LIGHT: Record<
     spotI: 70,
     spotPos: [3.2, 5, 2.4],
     glow: 0.25,
+    bloom: 0, // 밝은 배경까지 임계값을 넘어 화면 전체가 뿌옇게 번져서 끔
     window: '#ffbf94',
     sun: '#ffa060',
     sunI: 0.55,
@@ -97,6 +102,7 @@ const MOOD_LIGHT: Record<
     spotI: 22,
     spotPos: [0.4, 6.5, 0.6],
     glow: 1.1,
+    bloom: 0.9,
     window: '#2f3a62',
     sun: '#8ea2ff',
     sunI: 0.2,
@@ -148,6 +154,11 @@ export class RoomScene {
   private wallTex = wallPlaster();
   /** 창문 빛 (고사양에서만 생성) */
   private sunMats: THREE.MeshBasicMaterial[] = [];
+  private post: PostFx | null = null;
+  /** 배경색: 기본 렌더용 / 후처리용(톤매핑 보정) */
+  private bg = new THREE.Color();
+  private bgPost = new THREE.Color();
+  private disposed = false;
   private itemsRoot = new THREE.Group();
   private itemObjs = new Map<string, { group: THREE.Group; key: string }>();
   private envMap: THREE.Texture;
@@ -211,6 +222,8 @@ export class RoomScene {
     el.addEventListener('pointermove', this.onMoveEvt);
     el.addEventListener('pointerup', this.onUp);
     el.addEventListener('pointercancel', this.onUp);
+
+    if (preset.postFx) void this.loadPost();
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(host);
@@ -276,6 +289,8 @@ export class RoomScene {
   }
 
   dispose() {
+    this.disposed = true;
+    this.post?.dispose();
     cancelAnimationFrame(this.frame);
     this.ro.disconnect();
     const el = this.renderer.domElement;
@@ -296,6 +311,20 @@ export class RoomScene {
     this.photoMat?.mat.dispose();
     this.renderer.dispose();
     el.remove();
+  }
+
+  /** 후처리 모듈은 고사양일 때만 따로 내려받는다 */
+  private async loadPost() {
+    try {
+      const { createPostFx } = await import('./postFx');
+      if (this.disposed) return;
+      this.post = createPostFx(this.renderer, this.scene, this.camera);
+      this.post.setSize(this.host.clientWidth, this.host.clientHeight);
+      if (this.state) this.applyMood(this.state.mood);
+      this.requestRender();
+    } catch (e) {
+      console.warn('[RoomScene] 후처리 로드 실패, 기본 렌더로 계속', e);
+    }
   }
 
   // ---------- 장면 구성 ----------
@@ -425,10 +454,12 @@ export class RoomScene {
 
   private applyMood(mood: Mood) {
     const m = MOOD_LIGHT[mood];
-    (this.scene.background as THREE.Color).set(m.bg);
+    this.bg.set(m.bg);
+    this.bgPost.copy(this.post ? this.post.matchBackground(this.bg) : this.bg);
     this.hemi.color.set(m.sky);
     this.hemi.groundColor.set(m.ground);
     this.hemi.intensity = m.hemi;
+    this.post?.setBloom(m.bloom);
     this.windowMat.color.set(m.window);
     for (const mat of this.sunMats) {
       mat.color.set(m.sun);
@@ -551,6 +582,7 @@ export class RoomScene {
     this.renderer.domElement.style.height = '100%';
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.post?.setSize(w, h);
     this.requestRender();
   }
 
@@ -559,7 +591,17 @@ export class RoomScene {
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       this.placeCamera();
-      this.renderer.render(this.scene, this.camera);
+      // 후처리는 손을 뗐을 때만: 드래그·회전 중엔 가벼운 기본 렌더로 끊김 방지
+      const bg = this.scene.background as THREE.Color;
+      // 블룸이 꺼진 무드(아침)엔 후처리가 할 일이 없으니 기본 렌더
+      const bloomOn = !!this.state && MOOD_LIGHT[this.state.mood].bloom > 0;
+      if (this.post && bloomOn && this.gesture.kind === 'none') {
+        bg.copy(this.bgPost);
+        this.post.render();
+      } else {
+        bg.copy(this.bg);
+        this.renderer.render(this.scene, this.camera);
+      }
     });
   }
 
@@ -647,6 +689,7 @@ export class RoomScene {
     if (this.pointers.size === 0) {
       this.endDrag();
       this.gesture = { kind: 'none' };
+      if (this.post) this.requestRender(); // 멈춘 화면을 후처리 품질로 다시 그림
     }
   };
 

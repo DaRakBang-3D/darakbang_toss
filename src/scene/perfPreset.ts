@@ -8,11 +8,27 @@ export interface PerfPreset {
   volumetricLight: boolean;
   dustParticles: boolean;
   antialias: boolean;
+  /** 후처리(블룸). 멈춰 있을 때만 적용 */
+  postFx: boolean;
 }
 
 export const PRESETS: Record<PerfLevel, PerfPreset> = {
-  low: { maxDpr: 1.5, shadowMapSize: 512, volumetricLight: false, dustParticles: false, antialias: false },
-  high: { maxDpr: 2, shadowMapSize: 1024, volumetricLight: true, dustParticles: true, antialias: true },
+  low: {
+    maxDpr: 1.5,
+    shadowMapSize: 512,
+    volumetricLight: false,
+    dustParticles: false,
+    antialias: false,
+    postFx: false,
+  },
+  high: {
+    maxDpr: 2,
+    shadowMapSize: 1024,
+    volumetricLight: true,
+    dustParticles: true,
+    antialias: true,
+    postFx: true,
+  },
 };
 
 /** 간단한 기기 판정. 애매하면 low (WebView에서 발열·끊김이 더 치명적) */
