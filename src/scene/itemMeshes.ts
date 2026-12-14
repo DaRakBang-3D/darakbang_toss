@@ -74,6 +74,24 @@ const shared = {
   white: new THREE.MeshStandardMaterial({ color: '#f6f1ea', roughness: 0.9 }),
   dark: new THREE.MeshStandardMaterial({ color: '#4a4f5a', roughness: 0.6, metalness: 0.3 }),
 };
+/**
+ * 접지 그림자: 소품 밑에 깔리는 부드러운 그림자 판. 실시간 그림자만으로는 가구가 떠 보여서 추가.
+ * 캔버스 blur 필터는 구형 iOS 미지원이라 shadowBlur로 흐림
+ */
+const contactShadow = new THREE.MeshBasicMaterial({
+  color: '#000',
+  map: canvasTex(64, (c) => {
+    c.shadowColor = '#000';
+    c.shadowBlur = 9;
+    c.shadowOffsetX = 64; // 사각형은 캔버스 밖에 그리고 그림자만 안쪽에 남김
+    c.fillRect(16 - 64, 16, 32, 32);
+  }),
+  transparent: true,
+  opacity: 0.8,
+  depthWrite: false,
+  toneMapped: false,
+});
+contactShadow.userData.shared = true;
 // 여러 소품이 함께 쓰는 재질 → 소품 삭제 시 dispose 하지 않음
 Object.values(shared).forEach((m) => (m.userData.shared = true));
 
@@ -306,6 +324,18 @@ export function buildItem({ type, variant, material, color, photo }: ItemLook): 
       }
       break;
     }
+  }
+  if (type !== 'rug') {
+    // 그림자 텍스처는 가운데 절반이 진한 영역 → 판을 바닥 면적의 약 2배로 깔면 가장자리부터 번짐
+    const narrow = type === 'lamp' ? 0.3 : type === 'chair' && variant === 1 ? 0.4 : 0;
+    const geo = new THREE.PlaneGeometry((narrow || w) * 1.9, (narrow || d) * 1.9);
+    geo.rotateX(-Math.PI / 2);
+    const blob = new THREE.Mesh(geo, contactShadow);
+    blob.position.y = 0.003;
+    blob.renderOrder = -1;
+    // 판이 바닥 면적보다 넓어서, 옆을 탭해도 이 소품이 선택되지 않게 레이캐스트에서 제외
+    blob.raycast = () => {};
+    g.add(blob);
   }
   return g;
 }

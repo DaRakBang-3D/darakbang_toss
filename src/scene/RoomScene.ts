@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   CATALOG,
   CELL,
@@ -43,6 +44,8 @@ const MOOD_LIGHT: Record<
     sky: string;
     ground: string;
     hemi: number;
+    /** 환경광(IBL) 세기: 반사·은은한 채움빛 */
+    env: number;
     spot: string;
     spotI: number;
     spotPos: [number, number, number];
@@ -53,7 +56,8 @@ const MOOD_LIGHT: Record<
     bg: '#f3ede4',
     sky: '#fff8ec',
     ground: '#b9a38a',
-    hemi: 0.9,
+    hemi: 0.5,
+    env: 0.3,
     spot: '#ffe7b8',
     spotI: 60,
     spotPos: [0.4, 6.5, 0.6],
@@ -63,7 +67,8 @@ const MOOD_LIGHT: Record<
     bg: '#efd9c9',
     sky: '#ffd6b0',
     ground: '#8a6a5a',
-    hemi: 0.65,
+    hemi: 0.4,
+    env: 0.22,
     spot: '#ff9a5c',
     spotI: 70,
     spotPos: [3.2, 5, 2.4],
@@ -73,7 +78,8 @@ const MOOD_LIGHT: Record<
     bg: '#262a38',
     sky: '#6070a0',
     ground: '#272733',
-    hemi: 0.35,
+    hemi: 0.3,
+    env: 0.04,
     spot: '#a8b8ff',
     spotI: 22,
     spotPos: [0.4, 6.5, 0.6],
@@ -107,13 +113,15 @@ const TMP_PROJ = new THREE.Vector3();
 export class RoomScene {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(40, 1, 0.1, 50);
+  // 좁은 화각 → 원근 왜곡이 줄어 미니어처(디오라마) 느낌. 거리는 placeCamera가 화각에 맞춰 계산
+  private camera = new THREE.PerspectiveCamera(26, 1, 0.1, 80);
   private raycaster = new THREE.Raycaster();
   private floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private floorMat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
   private wallMat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
   private itemsRoot = new THREE.Group();
   private itemObjs = new Map<string, { group: THREE.Group; key: string }>();
+  private envMap: THREE.Texture;
   private hemi!: THREE.HemisphereLight;
   private sky!: THREE.SpotLight;
   private textures = new Map<string, THREE.Texture>();
@@ -145,12 +153,20 @@ export class RoomScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.maxDpr));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.VSMShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    // ACES는 파스텔 색을 탁하게 눌러서, 원래 색을 지키는 Neutral 사용
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.domElement.style.touchAction = 'none';
     this.renderer.domElement.style.display = 'block';
     host.appendChild(this.renderer.domElement);
 
     this.scene.background = new THREE.Color('#f3ede4');
+    // 환경광: 시작할 때 1회만 굽는다. 없으면 반사가 없어 재질이 납작하고 금속은 검게 보임
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new RoomEnvironment();
+    this.envMap = pmrem.fromScene(envScene, 0.04).texture;
+    envScene.dispose();
+    pmrem.dispose();
+    this.scene.environment = this.envMap;
     this.buildRoom(preset);
     this.scene.add(this.itemsRoot);
 
@@ -246,6 +262,7 @@ export class RoomScene {
       }
     });
     this.textures.forEach((t) => t.dispose());
+    this.envMap.dispose();
     this.photoMat?.mat.dispose();
     this.renderer.dispose();
     el.remove();
@@ -284,6 +301,7 @@ export class RoomScene {
     this.hemi.color.set(m.sky);
     this.hemi.groundColor.set(m.ground);
     this.hemi.intensity = m.hemi;
+    this.scene.environmentIntensity = m.env;
     this.sky.color.set(m.spot);
     this.sky.intensity = m.spotI;
     this.sky.position.set(...m.spotPos);
